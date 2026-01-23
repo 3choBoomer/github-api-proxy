@@ -173,18 +173,20 @@ func main() {
 
 	// If credentials were provided, balancing requests across them.
 	if len(*authOAuth) > 0 || len(*authApp) > 0 || len(*authToken) > 0 {
-		var balancing ghratelimit.BalancingTransport
+		var authTransports []*ghratelimit.Transport
 		// If using OAuth credentials, just use basic auth.
 		for _, params := range *authOAuth {
-			balancing = configureOauthTransport(params, transport, balancing)
+			authTransports = configureOauthTransport(params, transport, authTransports)
 		}
 		// If using GitHub App credentials, use the GitHub App transport.
 		for _, appParams := range *authApp {
-			balancing = configureGitHubApp(ctx, appParams, transport, balancing)
+			authTransports = configureGitHubApp(ctx, appParams, transport, authTransports)
 		}
 		for _, token := range *authToken {
-			balancing = configurePatTransport(token, transport, balancing)
+			authTransports = configurePatTransport(token, transport, authTransports)
 		}
+		balancing := ghratelimit.NewBalancingTransport(authTransports,
+			ghratelimit.WithStrategy(ghratelimit.StrategyResetTimeInPastAndMostRemaining))
 		// Poll the rate limits for each transport.
 		go balancing.Poll(ctx, *rateInterval, proxyURL.ResolveReference(&url.URL{
 			Path: "/rate_limit",
@@ -248,7 +250,7 @@ func main() {
 
 }
 
-func configureGitHubApp(ctx context.Context, appParams string, transport http.RoundTripper, balancing ghratelimit.BalancingTransport) ghratelimit.BalancingTransport {
+func configureGitHubApp(ctx context.Context, appParams string, transport http.RoundTripper, transports []*ghratelimit.Transport) []*ghratelimit.Transport {
 	appID, appParams, ok := strings.Cut(appParams, ":")
 	if !ok {
 		log.Fatal().Str("params", appParams).Msg("invalid GitHub App")
@@ -261,7 +263,7 @@ func configureGitHubApp(ctx context.Context, appParams string, transport http.Ro
 	if err != nil {
 		log.Fatal().Err(err).Str("app_id", appID).Msg("ghauth.App failed")
 	}
-	balancing = append(balancing, &ghratelimit.Transport{
+	transports = append(transports, &ghratelimit.Transport{
 		Base: &oauth2.Transport{
 			Base:   transport,
 			Source: ts,
@@ -273,10 +275,10 @@ func configureGitHubApp(ctx context.Context, appParams string, transport http.Ro
 			},
 		},
 	})
-	return balancing
+	return transports
 }
 
-func configureOauthTransport(params string, transport http.RoundTripper, balancing ghratelimit.BalancingTransport) ghratelimit.BalancingTransport {
+func configureOauthTransport(params string, transport http.RoundTripper, transports []*ghratelimit.Transport) []*ghratelimit.Transport {
 	clientID, clientSecret, ok := strings.Cut(params, ":")
 	if !ok {
 		log.Fatal().Str("params", params).Msg("invalid OAuth client")
@@ -285,7 +287,7 @@ func configureOauthTransport(params string, transport http.RoundTripper, balanci
 	if err != nil {
 		log.Fatal().Err(err).Str("client_id", clientID).Msg("ghauth.Basic failed")
 	}
-	balancing = append(balancing, &ghratelimit.Transport{
+	transports = append(transports, &ghratelimit.Transport{
 		Base: authTransport,
 		Limits: ghratelimit.Limits{
 			Notify: func(resp *http.Response, resource ghratelimit.Resource, rate *ghratelimit.Rate) {
@@ -294,17 +296,17 @@ func configureOauthTransport(params string, transport http.RoundTripper, balanci
 			},
 		},
 	})
-	return balancing
+	return transports
 }
 
-func configurePatTransport(token string, transport http.RoundTripper, balancing ghratelimit.BalancingTransport) ghratelimit.BalancingTransport {
+func configurePatTransport(token string, transport http.RoundTripper, transports []*ghratelimit.Transport) []*ghratelimit.Transport {
 	tokenId, token, ok := strings.Cut(token, ":")
 	if !ok {
 		token = tokenId
 		hashed := sha256.Sum256([]byte(token))
 		tokenId = base64.StdEncoding.EncodeToString(hashed[:])
 	}
-	balancing = append(balancing, &ghratelimit.Transport{
+	transports = append(transports, &ghratelimit.Transport{
 		Base: &oauth2.Transport{
 			Base:   transport,
 			Source: oauth2.StaticTokenSource(ghauth.Token(token)),
@@ -316,7 +318,7 @@ func configurePatTransport(token string, transport http.RoundTripper, balancing 
 			},
 		},
 	})
-	return balancing
+	return transports
 }
 
 func setUpPrometheusMetrics(cfg metricsConfig) {
