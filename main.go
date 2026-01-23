@@ -36,24 +36,8 @@ import (
 )
 
 var (
-	// Register Prometheus metrics
-	RateLimitRemaining = promauto.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Name:      "rate_limit_remaining",
-			Help:      "Number of requests remaining in the current rate limit window",
-			Subsystem: "github",
-		},
-		[]string{"client_id", "resource"},
-	)
-	RateLimitReset = promauto.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Name:      "rate_limit_reset",
-			Help:      "Unix timestamp when the current rate limit window resets",
-			Subsystem: "github",
-		},
-		[]string{"client_id", "resource"},
-	)
-
+	RateLimitRemaining *prometheus.GaugeVec
+	RateLimitReset     *prometheus.GaugeVec
 	// Abstract ghauth functions for easier testing
 	ghauthBasic = func(base http.RoundTripper, clientID, clientSecret string) (http.RoundTripper, error) {
 		return ghauth.Basic(base, clientID, clientSecret)
@@ -62,6 +46,15 @@ var (
 		return ghauth.App(ctx, appID, installationID, privateKey)
 	}
 )
+
+type metricsConfig struct {
+	RemainingName      string
+	RemainingSubsystem string
+	RemainingNamespace string
+	ResetName          string
+	ResetSubsystem     string
+	ResetNamespace     string
+}
 
 func main() {
 	// Initialize zerolog
@@ -90,6 +83,12 @@ func main() {
 	authApp := pflag.StringSlice("auth-app", nil, "GitHub App clients for GitHub API authentication in the format 'app_id:installation_id:private_key'")
 	authToken := pflag.StringSlice("auth-token", nil, "GitHub personal access tokens for GitHub API authentication with an optional identifier for use in metrics labeling in the format 'token' or 'identifier:token'")
 	rph := pflag.Int("rph", 0, "maximum requests per hour (per authentication token)")
+	remainingName := pflag.String("rate-limit-remaining-name", "rate_limit_remaining", "Prometheus metric name for remaining requests gauge")
+	remainingSubsystem := pflag.String("rate-limit-remaining-subsystem", "github", "Prometheus subsystem for remaining requests gauge")
+	remainingNamespace := pflag.String("rate-limit-remaining-namespace", "", "Prometheus namespace for remaining requests gauge")
+	resetName := pflag.String("rate-limit-reset-name", "rate_limit_reset", "Prometheus metric name for reset timestamp gauge")
+	resetSubsystem := pflag.String("rate-limit-reset-subsystem", "github", "Prometheus subsystem for reset timestamp gauge")
+	resetNamespace := pflag.String("rate-limit-reset-namespace", "", "Prometheus namespace for reset timestamp gauge")
 	rateInterval := pflag.Duration("rate-interval", 60*time.Second, "Interval for rate limit checks")
 	pflag.Parse()
 
@@ -97,6 +96,15 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("url.Parse failed")
 	}
+
+	setUpPrometheusMetrics(metricsConfig{
+		RemainingName:      *remainingName,
+		RemainingSubsystem: *remainingSubsystem,
+		RemainingNamespace: *remainingNamespace,
+		ResetName:          *resetName,
+		ResetSubsystem:     *resetSubsystem,
+		ResetNamespace:     *resetNamespace,
+	})
 
 	// Set up the relevant storage backend, defaulting to in-memory.
 	var storage ghtransport.Storage
@@ -309,4 +317,27 @@ func configurePatTransport(token string, transport http.RoundTripper, balancing 
 		},
 	})
 	return balancing
+}
+
+func setUpPrometheusMetrics(cfg metricsConfig) {
+	RateLimitRemaining = promauto.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: cfg.RemainingNamespace,
+			Name:      cfg.RemainingName,
+			Help:      "Number of requests remaining in the current rate limit window",
+			Subsystem: cfg.RemainingSubsystem,
+		},
+		[]string{"client_id", "resource"},
+	)
+
+	RateLimitReset = promauto.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: cfg.ResetNamespace,
+			Name:      cfg.ResetName,
+			Help:      "Unix timestamp when the current rate limit window resets",
+			Subsystem: cfg.ResetSubsystem,
+		},
+		[]string{"client_id", "resource"},
+	)
+
 }

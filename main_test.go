@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http"
+	"os"
 	"testing"
 
 	ghratelimit "github.com/bored-engineer/github-rate-limit-http-transport"
@@ -24,6 +25,18 @@ type stubTokenSource struct {
 
 func (s *stubTokenSource) Token() (*oauth2.Token, error) {
 	return &oauth2.Token{AccessToken: s.token}, nil
+}
+
+func TestMain(m *testing.M) {
+	setUpPrometheusMetrics(metricsConfig{
+		RemainingName:      "rate_limit_remaining",
+		RemainingSubsystem: "github",
+		RemainingNamespace: "",
+		ResetName:          "rate_limit_reset",
+		ResetSubsystem:     "github",
+		ResetNamespace:     "",
+	})
+	os.Exit(m.Run())
 }
 
 func TestConfigurePATTransport(t *testing.T) {
