@@ -98,6 +98,7 @@ func main() {
 	authApp := pflag.StringSlice("auth-app", nil, "GitHub App clients for GitHub API authentication in the format 'app_id:installation_id:private_key'")
 	authToken := pflag.StringSlice("auth-token", nil, "GitHub personal access tokens for GitHub API authentication with an optional identifier for use in metrics labeling in the format 'token' or 'identifier:token'")
 	rph := pflag.Int("rph", 0, "maximum requests per hour (per authentication token)")
+	waitOnReset := pflag.Bool("wait-on-reset", false, "Wrap transport to honor upstream reset times before rate limiting")
 	remainingName := pflag.String("rate-limit-remaining-name", "rate_limit_remaining", "Prometheus metric name for remaining requests gauge")
 	remainingSubsystem := pflag.String("rate-limit-remaining-subsystem", "github", "Prometheus subsystem for remaining requests gauge")
 	remainingNamespace := pflag.String("rate-limit-remaining-namespace", "", "Prometheus namespace for remaining requests gauge")
@@ -218,8 +219,16 @@ func main() {
 			authTransports = configurePatTransport(token, transport, authTransports)
 		}
 		balancing := ghratelimit.NewBalancingTransport(authTransports,
-			ghratelimit.WithStrategy(ghratelimit.StrategyResetTimeInPastAndMostRemaining))
+			ghratelimit.WithStrategy(ghratelimit.StrategyResetTimeInPastAndMostRemaining),
+			ghratelimit.WithErrorOnTransportsExhausted(&TransportsExhaustedError{}))
+
 		log.Debug().Int("auth_transports", len(authTransports)).Msg("balancing authenticated transports")
+
+		transport = balancing
+		if *waitOnReset {
+			transport = NewWaitOnResetTripper(transport)
+			log.Debug().Msg("enabled WaitOnResetTripper for balancing")
+		}
 		// Poll the rate limits for each transport.
 		runBackground("rate-limit-poll", func() error {
 			balancing.Poll(ctx, *rateInterval, proxyURL.ResolveReference(&url.URL{
@@ -227,7 +236,6 @@ func main() {
 			}))
 			return nil
 		})
-		transport = balancing
 	} else {
 		// If RPH is set, wrap the main transport in a rate-limiting transport.
 		if *rph > 0 {

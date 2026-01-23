@@ -21,7 +21,7 @@ require (
 	golang.org/x/oauth2 v0.34.0
 )
 
-replace github.com/bored-engineer/github-rate-limit-http-transport => github.com/3choBoomer/github-rate-limit-http-transport v0.0.2-debug
+replace github.com/bored-engineer/github-rate-limit-http-transport => github.com/3choBoomer/github-rate-limit-http-transport v0.0.3-rc1
 
 require (
 	github.com/DataDog/zstd v1.5.7 // indirect
