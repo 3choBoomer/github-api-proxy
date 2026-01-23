@@ -48,6 +48,19 @@ var (
 	}
 )
 
+func runBackground(label string, fn func() error) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Fatal().Str("component", label).Interface("panic", r).Msg("background panic")
+			}
+		}()
+		if err := fn(); err != nil {
+			log.Fatal().Str("component", label).Err(err).Msg("background task failed")
+		}
+	}()
+}
+
 type metricsConfig struct {
 	RemainingName      string
 	RemainingSubsystem string
@@ -208,9 +221,12 @@ func main() {
 			ghratelimit.WithStrategy(ghratelimit.StrategyResetTimeInPastAndMostRemaining))
 		log.Debug().Int("auth_transports", len(authTransports)).Msg("balancing authenticated transports")
 		// Poll the rate limits for each transport.
-		go balancing.Poll(ctx, *rateInterval, proxyURL.ResolveReference(&url.URL{
-			Path: "/rate_limit",
-		}))
+		runBackground("rate-limit-poll", func() error {
+			balancing.Poll(ctx, *rateInterval, proxyURL.ResolveReference(&url.URL{
+				Path: "/rate_limit",
+			}))
+			return nil
+		})
 		transport = balancing
 	} else {
 		// If RPH is set, wrap the main transport in a rate-limiting transport.
@@ -243,6 +259,9 @@ func main() {
 
 	// Set up the HTTP router.
 	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"healthy"}`))
+	})
 	mux.Handle("/", proxy)
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.Handle("/api/v3/", http.StripPrefix("/api/v3/", proxy))
@@ -254,17 +273,18 @@ func main() {
 		Handler: mux,
 	}
 	log.Debug().Str("listen_addr", *listenAddr).Msg("starting HTTP server")
-	go func() {
+	runBackground("http-server", func() error {
 		if *tlsCert != "" && *tlsKey != "" {
 			if err := server.ListenAndServeTLS(*tlsCert, *tlsKey); !errors.Is(err, http.ErrServerClosed) {
-				log.Fatal().Err(err).Msg("(*http.Server).ListenAndServeTLS failed")
+				return err
 			}
-		} else {
-			if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-				log.Fatal().Err(err).Msg("(*http.Server).ListenAndServe failed")
-			}
+			return nil
 		}
-	}()
+		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	})
 	log.Debug().Msg("server goroutine launched")
 
 	// When an interrupt is received, gracefully shut down the HTTP server.
@@ -272,6 +292,7 @@ func main() {
 	log.Debug().Msg("shutting down HTTP server")
 	if err := server.Shutdown(ctx); err != nil {
 		log.Fatal().Err(err).Msg("(*http.Server).Shutdown failed")
+		time.Sleep(2 * time.Second)
 	}
 
 }
