@@ -90,6 +90,7 @@ func main() {
 	resetSubsystem := pflag.String("rate-limit-reset-subsystem", "github", "Prometheus subsystem for reset timestamp gauge")
 	resetNamespace := pflag.String("rate-limit-reset-namespace", "", "Prometheus namespace for reset timestamp gauge")
 	rateInterval := pflag.Duration("rate-interval", 60*time.Second, "Interval for rate limit checks")
+	logAllRequests := pflag.Bool("log-all-requests", false, "Log all requests to the GitHub API")
 	pflag.Parse()
 
 	proxyURL, err := url.Parse(*apiURL)
@@ -163,9 +164,12 @@ func main() {
 		storage = memory.NewStorage()
 	}
 
-	// Implement the logging _before_ the caching
-	var transport http.RoundTripper = &LoggingTransport{
-		Base: http.DefaultTransport,
+	var transport = http.DefaultTransport
+	if *logAllRequests {
+		// Implement the logging _before_ the caching
+		transport = &LoggingTransport{
+			Base: http.DefaultTransport,
+		}
 	}
 
 	// Set up the caching transport as the base transport.
