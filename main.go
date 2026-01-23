@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -76,6 +77,7 @@ func main() {
 	s3Endpoint := pflag.String("s3-endpoint", "", "S3 endpoint to use")
 	s3Prefix := pflag.String("s3-prefix", "", "S3 prefix to use")
 	redisAddr := pflag.String("redis-addr", "", "Redis address to use")
+	reddisPort := pflag.String("redis-port", "6379", "Redis port to use")
 	redisUsername := pflag.String("redis-username", "", "Redis username to use")
 	redisPassword := pflag.String("redis-password", "", "Redis password to use")
 	redisDB := pflag.Int("redis-db", 0, "Redis database to use")
@@ -160,8 +162,9 @@ func main() {
 		storage = s3Storage
 		log.Debug().Str("s3_bucket", *s3Bucket).Str("s3_prefix", *s3Prefix).Msg("using S3 storage")
 	} else if *redisAddr != "" {
+		redisUrl := fmt.Sprintf("%s:%s", *redisAddr, *reddisPort)
 		redisClient := redis.NewClient(&redis.Options{
-			Addr:     *redisAddr,
+			Addr:     redisUrl,
 			Username: *redisUsername,
 			Password: *redisPassword,
 			DB:       *redisDB,
