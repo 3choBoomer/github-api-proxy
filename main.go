@@ -93,10 +93,13 @@ func main() {
 	logAllRequests := pflag.Bool("log-all-requests", false, "Log all requests to the GitHub API")
 	pflag.Parse()
 
+	log.Debug().Msg("parsed CLI flags")
+
 	proxyURL, err := url.Parse(*apiURL)
 	if err != nil {
 		log.Fatal().Err(err).Msg("url.Parse failed")
 	}
+	log.Debug().Str("api_url", proxyURL.String()).Msg("parsed proxy URL")
 
 	setUpPrometheusMetrics(metricsConfig{
 		RemainingName:      *remainingName,
@@ -106,6 +109,7 @@ func main() {
 		ResetSubsystem:     *resetSubsystem,
 		ResetNamespace:     *resetNamespace,
 	})
+	log.Debug().Msg("configured Prometheus metrics")
 
 	// Set up the relevant storage backend, defaulting to in-memory.
 	var storage ghtransport.Storage
@@ -120,6 +124,7 @@ func main() {
 			}
 		}()
 		storage = pebbleStorage
+		log.Debug().Str("pebble_db", *pebbleDBPath).Msg("using Pebble storage")
 	} else if *boltDBPath != "" {
 		boltStorage, err := bboltstorage.Open(*boltDBPath, 0600, nil, []byte(*boltDBBucket))
 		if err != nil {
@@ -131,6 +136,7 @@ func main() {
 			}
 		}()
 		storage = boltStorage
+		log.Debug().Str("bbolt_db", *boltDBPath).Str("bucket", *boltDBBucket).Msg("using bbolt storage")
 	} else if *s3Bucket != "" {
 		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(*s3Region))
 		if err != nil {
@@ -152,6 +158,7 @@ func main() {
 			log.Fatal().Err(err).Msg("s3storage.New failed")
 		}
 		storage = s3Storage
+		log.Debug().Str("s3_bucket", *s3Bucket).Str("s3_prefix", *s3Prefix).Msg("using S3 storage")
 	} else if *redisAddr != "" {
 		redisClient := redis.NewClient(&redis.Options{
 			Addr:     *redisAddr,
@@ -160,8 +167,10 @@ func main() {
 			DB:       *redisDB,
 		})
 		storage = redisstorage.New(redisClient)
+		log.Debug().Str("redis_addr", *redisAddr).Msg("using Redis storage")
 	} else {
 		storage = memory.NewStorage()
+		log.Debug().Msg("using in-memory storage")
 	}
 
 	var transport = http.DefaultTransport
@@ -170,13 +179,16 @@ func main() {
 		transport = &LoggingTransport{
 			Base: http.DefaultTransport,
 		}
+		log.Debug().Msg("enabled request logging transport")
 	}
 
 	// Set up the caching transport as the base transport.
 	transport = ghtransport.NewTransport(storage, transport)
+	log.Debug().Msg("configured caching transport")
 
 	// If credentials were provided, balancing requests across them.
 	if len(*authOAuth) > 0 || len(*authApp) > 0 || len(*authToken) > 0 {
+		log.Debug().Ints("counts", []int{len(*authOAuth), len(*authApp), len(*authToken)}).Msg("configuring authenticated transports")
 		var authTransports []*ghratelimit.Transport
 		// If using OAuth credentials, just use basic auth.
 		for _, params := range *authOAuth {
@@ -191,6 +203,7 @@ func main() {
 		}
 		balancing := ghratelimit.NewBalancingTransport(authTransports,
 			ghratelimit.WithStrategy(ghratelimit.StrategyResetTimeInPastAndMostRemaining))
+		log.Debug().Int("auth_transports", len(authTransports)).Msg("balancing authenticated transports")
 		// Poll the rate limits for each transport.
 		go balancing.Poll(ctx, *rateInterval, proxyURL.ResolveReference(&url.URL{
 			Path: "/rate_limit",
@@ -200,6 +213,7 @@ func main() {
 		// If RPH is set, wrap the main transport in a rate-limiting transport.
 		if *rph > 0 {
 			transport = ratelimit.New(transport, *rph, ratelimit.Per(time.Hour))
+			log.Debug().Int("rph", *rph).Msg("configured RPH transport")
 		}
 	}
 
@@ -222,18 +236,21 @@ func main() {
 		},
 		Transport: transport,
 	}
+	log.Debug().Msg("configured reverse proxy")
 
 	// Set up the HTTP router.
 	mux := http.NewServeMux()
 	mux.Handle("/", proxy)
 	mux.Handle("/metrics", promhttp.Handler())
 	mux.Handle("/api/v3/", http.StripPrefix("/api/v3/", proxy))
+	log.Debug().Msg("router ready")
 
 	// Start the HTTP server.
 	server := &http.Server{
 		Addr:    *listenAddr,
 		Handler: mux,
 	}
+	log.Debug().Str("listen_addr", *listenAddr).Msg("starting HTTP server")
 	go func() {
 		if *tlsCert != "" && *tlsKey != "" {
 			if err := server.ListenAndServeTLS(*tlsCert, *tlsKey); !errors.Is(err, http.ErrServerClosed) {
@@ -245,9 +262,11 @@ func main() {
 			}
 		}
 	}()
+	log.Debug().Msg("server goroutine launched")
 
 	// When an interrupt is received, gracefully shut down the HTTP server.
 	<-ctx.Done()
+	log.Debug().Msg("shutting down HTTP server")
 	if err := server.Shutdown(ctx); err != nil {
 		log.Fatal().Err(err).Msg("(*http.Server).Shutdown failed")
 	}
