@@ -13,11 +13,11 @@ require (
 	github.com/bored-engineer/github-conditional-http-transport/s3 v0.0.0-20260121230238-d9cbf4406613
 	github.com/bored-engineer/github-rate-limit-http-transport v0.0.0-20260103051320-ca24a62ee8e9
 	github.com/bored-engineer/ratelimit-transport v0.0.0-20260112232851-ff2f1f464758
+	github.com/gofri/go-github-ratelimit/v2 v2.0.2
 	github.com/prometheus/client_golang v1.23.2
 	github.com/redis/go-redis/v9 v9.17.2
 	github.com/rs/zerolog v1.34.0
 	github.com/spf13/pflag v1.0.10
-	go.uber.org/ratelimit v0.3.1
 	golang.org/x/oauth2 v0.34.0
 )
 
@@ -76,6 +76,7 @@ require (
 	github.com/prometheus/procfs v0.19.2 // indirect
 	github.com/rogpeppe/go-internal v1.14.1 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
+	go.uber.org/ratelimit v0.3.1 // indirect
 	go.yaml.in/yaml/v2 v2.4.3 // indirect
 	golang.org/x/exp v0.0.0-20260112195511-716be5621a96 // indirect
 	golang.org/x/text v0.33.0 // indirect
